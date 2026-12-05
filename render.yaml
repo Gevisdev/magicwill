@@ -1,0 +1,18 @@
+services:
+  - type: worker
+    name: cashfree-telegram-bot
+    env: python
+    plan: starter
+    region: ohio
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: LOG_CHANNEL_ID
+        value: -1005903385819
+      - key: BOT_USERNAME
+        value: magicwillyn_bot
+      - key: CASHFREE_LINK
+        value: payme_ranthambore
+      - key: CASHFREE_AMOUNT
+        value: "1.00"
+    startCommand: python bot.py
