@@ -2,6 +2,7 @@ import os
 import sys
 import io
 import time
+import json
 import uuid
 import logging
 from typing import Dict, Optional, Tuple, Set
@@ -23,9 +24,46 @@ LOG_CHANNEL = os.getenv("LOG_CHANNEL_ID", "")  # channel id for hit logs
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")   # set via @BotFather
 
 # ==================== STATE ====================
+STATE_FILE = "bot_state.json"
 AUTHORIZED_USERS: Set[int] = {OWNER_ID}
 ACTIVE_KEYS: Dict[str, Optional[int]] = {}   # key -> user_id (None = unused)
 user_proxies: Dict[int, Optional[str]] = {}
+
+
+def load_state() -> None:
+    """Load authorized users, keys, and proxies from disk so access persists across restarts."""
+    global AUTHORIZED_USERS, ACTIVE_KEYS, user_proxies
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        AUTHORIZED_USERS = set(data.get("authorized_users", [OWNER_ID]))
+        ACTIVE_KEYS = {k: (v if v else None) for k, v in data.get("active_keys", {}).items()}
+        user_proxies = {int(k): v for k, v in data.get("user_proxies", {}).items()}
+        logger.info(f"Loaded state: {len(AUTHORIZED_USERS)} users, {len(ACTIVE_KEYS)} keys")
+    except (FileNotFoundError, json.JSONDecodeError, KeyError):
+        logger.info("No existing state file, starting fresh")
+
+
+def save_state() -> None:
+    """Persist authorized users, keys, and proxies to disk."""
+    data = {
+        "authorized_users": list(AUTHORIZED_USERS),
+        "active_keys": ACTIVE_KEYS,
+        "user_proxies": {str(k): v for k, v in user_proxies.items()},
+    }
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+
+
+def escape_md(text: str) -> str:
+    """Escape MarkdownV2 special characters so dynamic text never breaks parsing."""
+    if not text:
+        return text
+    special = r"_*[]()~`>#+-=|{}.!"
+    for ch in special:
+        text = text.replace(ch, "\\" + ch)
+    return text
+
 
 # ==================== HELPERS ====================
 
@@ -98,13 +136,13 @@ def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) 
     return (
         f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
         f"💎 {verdict} 💎\n\n"
-        f"💳 CC : {card_raw}\n"
+        f"💳 CC : {escape_md(card_raw)}\n"
         f"🛒 Gateway : Cashfree\n"
-        f"📝 Response: {txn_status} — {txn_message}\n"
-        f"💵 Price   : ${amount}\n\n"
-        f"💳 BIN Info: {bin_info}\n"
-        f"🌐 Bank: {bank}\n"
-        f"🌐 Country: {country}\n\n"
+        f"📝 Response: {escape_md(txn_status)} — {escape_md(txn_message)}\n"
+        f"💵 Price   : ${escape_md(str(amount))}\n\n"
+        f"💳 BIN Info: {escape_md(bin_info)}\n"
+        f"🌐 Bank: {escape_md(bank)}\n"
+        f"🌐 Country: {escape_md(country)}\n\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
         f"📬 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
     )
@@ -199,15 +237,15 @@ async def send_hit_log(context: ContextTypes.DEFAULT_TYPE, card_raw: str,
     text = (
         f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
         f"💎 CHARGED 💎\n\n"
-        f"💳 CC : {card_raw}\n"
+        f"💳 CC : {escape_md(card_raw)}\n"
         f"🛒 Gateway : Cashfree\n"
-        f"📝 Response: {txn_status} — {txn_message}\n"
-        f"💵 Price   : ${txn_amount}\n\n"
-        f"💳 BIN Info: {bin_info}\n"
-        f"🌐 Bank: {bank}\n"
-        f"🌐 Country: {country}\n\n"
+        f"📝 Response: {escape_md(txn_status)} — {escape_md(txn_message)}\n"
+        f"💵 Price   : ${escape_md(str(txn_amount))}\n\n"
+        f"💳 BIN Info: {escape_md(bin_info)}\n"
+        f"🌐 Bank: {escape_md(bank)}\n"
+        f"🌐 Country: {escape_md(country)}\n\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
-        f"📬 User: {user_name} (`{user_id}`)\n"
+        f"📬 User: {escape_md(user_name)} (`{escape_md(str(user_id))}`)\n"
         f"🤖 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
     )
     try:
@@ -308,6 +346,7 @@ async def genkey(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     key = str(uuid.uuid4())[:8].upper()
     ACTIVE_KEYS[key] = None
+    save_state()
     await update.message.reply_text(
         f"🔑 Key generated: `{key}`\n"
         f"Tell the user to redeem it with: `/redeem {key}`",
@@ -333,6 +372,7 @@ async def redeem(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     ACTIVE_KEYS[key] = uid
     AUTHORIZED_USERS.add(uid)
+    save_state()
     await update.message.reply_text("✅ Access granted! You can now use the bot.")
 
 
@@ -477,6 +517,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
+    load_state()
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
         print("TELEGRAM_BOT_TOKEN not set", file=sys.stderr)
