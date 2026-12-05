@@ -100,24 +100,11 @@ def parse_cards(text: str):
 
 def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) -> str:
     msg = result.get("response", {}).get("message", {})
-    status = result.get("status", "UNKNOWN")
     txn_status = msg.get("txnStatus", "N/A")
     txn_message = msg.get("message", "N/A")
     amount = msg.get("txnAmount", "N/A")
 
-    # Determine emoji label based on status
-    if txn_status == "SUCCESS":
-        verdict = "CHARGED"
-    elif txn_status == "FAILED":
-        verdict = "DECLINED"
-    elif txn_status == "AUTHENTICATION_REQUIRED":
-        verdict = "3D REQUIRED"
-    elif txn_status == "NO_RESULT":
-        verdict = "NO RESULT"
-    elif txn_status == "ERROR":
-        verdict = "ERROR"
-    else:
-        verdict = status
+    verdict = get_verdict_label(txn_status)
 
     digits = card_raw.replace("|", "").replace(" ", "")
     masked = digits[:6] + "*" * max(0, len(digits) - 10) + digits[-4:]
@@ -133,6 +120,11 @@ def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) 
         bank = card_bin.get("bankName", "N/A")
         country = card_bin.get("countryCode", "N/A")
 
+    # 3DS ACS link if authentication required
+    acs_link = ""
+    if txn_status == "AUTHENTICATION_REQUIRED":
+        acs_link = f"\n🔗 3DS Link: {escape_md(str(msg.get('acs_url', 'ACS authentication required')))}"
+
     return (
         f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
         f"💎 {verdict} 💎\n\n"
@@ -142,7 +134,8 @@ def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) 
         f"💵 Price   : ${escape_md(str(amount))}\n\n"
         f"💳 BIN Info: {escape_md(bin_info)}\n"
         f"🌐 Bank: {escape_md(bank)}\n"
-        f"🌐 Country: {escape_md(country)}\n\n"
+        f"🌐 Country: {escape_md(country)}"
+        f"{acs_link}\n\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
         f"📬 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
     )
@@ -163,11 +156,38 @@ def run_flow(link: str, card: Card, amount: str, proxy: Optional[str] = None) ->
 
 
 def is_terminal_result(result: Dict) -> bool:
-    status = result.get("status", "UNKNOWN")
+    """Only txn_status matters — transport status is ignored for verdict."""
     txn_status = result.get("response", {}).get("message", {}).get("txnStatus", "")
-    return status in ("SUCCESS", "FAILED") or txn_status in (
-        "SUCCESS", "FAILED", "CANCELLED", "USER_DROPPED"
-    )
+    return txn_status in ("SUCCESS", "FAILED", "CANCELLED", "USER_DROPPED")
+
+
+def get_3ds_link(result: Dict) -> str:
+    """Extract ACS challenge link from the flow result if present."""
+    # Check authorization data for redirect link
+    # result comes from run_with_retries which returns flow.run() result
+    # The flow object isn't accessible here, so check result for any acs data
+    auth_data = result.get("response", {}).get("acs_link", "")
+    if auth_data:
+        return auth_data
+    return ""
+
+
+def get_verdict_label(txn_status: str) -> str:
+    """Return verdict label based purely on txn_status."""
+    mapping = {
+        "SUCCESS": "CHARGED",
+        "FAILED": "DECLINED",
+        "CANCELLED": "CANCELLED",
+        "USER_DROPPED": "USER_DROPPED",
+        "AUTHENTICATION_REQUIRED": "3D REQUIRED",
+        "NO_RESULT": "NO RESULT",
+        "ERROR": "ERROR",
+        "PENDING": "PENDING",
+        "VOID": "VOID",
+        "NOT_ATTEMPTED": "NOT_ATTEMPTED",
+        "FLAGGED": "FLAGGED",
+    }
+    return mapping.get(txn_status, txn_status or "UNKNOWN")
 
 
 async def run_with_retries(link: str, card: Card, amount: str,
@@ -188,13 +208,18 @@ async def run_with_retries(link: str, card: Card, amount: str,
 
         last_result = result
         last_card_bin = card_bin
-        if is_terminal_result(result):
-            return result, card_bin
 
         txn_status = result.get("response", {}).get("message", {}).get("txnStatus", "")
+
+        # Terminal states — return immediately
+        if txn_status in ("SUCCESS", "FAILED", "CANCELLED", "USER_DROPPED"):
+            return result, card_bin
+
+        # AUTHENTICATION_REQUIRED — show ACS link, can't complete inline
         if txn_status == "AUTHENTICATION_REQUIRED":
             return result, card_bin
 
+        # NO_RESULT / PENDING — retry
         if attempt < MAX_RETRIES:
             time.sleep(RETRY_DELAY)
 
@@ -216,39 +241,41 @@ async def send_hit_log(context: ContextTypes.DEFAULT_TYPE, card_raw: str,
                        card_bin: Optional[Dict] = None):
     if not LOG_CHANNEL:
         return
-    msg = result.get("response", {}).get("message", {})
-    digits = card_raw.replace("|", "").replace(" ", "")
-    masked = digits[:6] + "*" * max(0, len(digits) - 10) + digits[-4:]
-    txn_status = msg.get("txnStatus", "N/A")
-    txn_message = msg.get("message", "N/A")
-    txn_amount = msg.get("txnAmount", "N/A")
-    txn_id = msg.get("transactionId", "N/A")
-
-    bin_info = "N/A"
-    bank = "N/A"
-    country = "N/A"
-    if card_bin:
-        scheme = card_bin.get("scheme", "N/A")
-        card_type = card_bin.get("type", "N/A")
-        bin_info = f"{scheme.upper()} - {card_type.upper()}"
-        bank = card_bin.get("bankName", "N/A")
-        country = card_bin.get("countryCode", "N/A")
-
-    text = (
-        f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
-        f"💎 CHARGED 💎\n\n"
-        f"💳 CC : {escape_md(card_raw)}\n"
-        f"🛒 Gateway : Cashfree\n"
-        f"📝 Response: {escape_md(txn_status)} — {escape_md(txn_message)}\n"
-        f"💵 Price   : ${escape_md(str(txn_amount))}\n\n"
-        f"💳 BIN Info: {escape_md(bin_info)}\n"
-        f"🌐 Bank: {escape_md(bank)}\n"
-        f"🌐 Country: {escape_md(country)}\n\n"
-        f"━━━━━━━━━━━━━━━━━━━\n"
-        f"📬 User: {escape_md(user_name)} (`{escape_md(str(user_id))}`)\n"
-        f"🤖 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
-    )
     try:
+        msg = result.get("response", {}).get("message", {})
+        digits = card_raw.replace("|", "").replace(" ", "")
+        masked = digits[:6] + "*" * max(0, len(digits) - 10) + digits[-4:]
+        txn_status = msg.get("txnStatus", "N/A")
+        txn_message = msg.get("message", "N/A")
+        txn_amount = msg.get("txnAmount", "N/A")
+        txn_id = msg.get("transactionId", "N/A")
+
+        bin_info = "N/A"
+        bank = "N/A"
+        country = "N/A"
+        if card_bin:
+            scheme = card_bin.get("scheme", "N/A")
+            card_type = card_bin.get("type", "N/A")
+            bin_info = f"{scheme.upper()} - {card_type.upper()}"
+            bank = card_bin.get("bankName", "N/A")
+            country = card_bin.get("countryCode", "N/A")
+
+        verdict = get_verdict_label(txn_status)
+
+        text = (
+            f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
+            f"💎 {verdict} 💎\n\n"
+            f"💳 CC : {escape_md(card_raw)}\n"
+            f"🛒 Gateway : Cashfree\n"
+            f"📝 Response: {escape_md(txn_status)} — {escape_md(txn_message)}\n"
+            f"💵 Price   : ${escape_md(str(txn_amount))}\n\n"
+            f"💳 BIN Info: {escape_md(bin_info)}\n"
+            f"🌐 Bank: {escape_md(bank)}\n"
+            f"🌐 Country: {escape_md(country)}\n\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"📬 User: {escape_md(user_name)} (`{escape_md(str(user_id))}`)\n"
+            f"🤖 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
+        )
         await context.bot.send_message(chat_id=LOG_CHANNEL, text=text, parse_mode="Markdown")
     except Exception as exc:
         logger.exception("Failed to send hit log to channel: %s", exc)
