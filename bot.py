@@ -96,7 +96,7 @@ def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) 
         country = card_bin.get("countryCode", "N/A")
 
     return (
-        f"⚡️ 𝐄𝐕𝐄𝐋𝐘𝐍 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
+        f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
         f"💎 {verdict} 💎\n\n"
         f"💳 CC : {card_raw}\n"
         f"🛒 Gateway : Cashfree\n"
@@ -106,7 +106,7 @@ def format_result(card_raw: str, result: Dict, card_bin: Optional[Dict] = None) 
         f"🌐 Bank: {bank}\n"
         f"🌐 Country: {country}\n\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
-        f"📬 Made by 𝒟𝒂𝒓𝒌 (https://t.me/sceloi)"
+        f"📬 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
     )
 
 
@@ -197,7 +197,7 @@ async def send_hit_log(context: ContextTypes.DEFAULT_TYPE, card_raw: str,
         country = card_bin.get("countryCode", "N/A")
 
     text = (
-        f"⚡️ 𝐄𝐕𝐄𝐋𝐘𝐍 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
+        f"⚡️ 𝐌𝐀𝐆𝐈𝐂𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊𝐄𝐑 ⚡️\n\n"
         f"💎 CHARGED 💎\n\n"
         f"💳 CC : {card_raw}\n"
         f"🛒 Gateway : Cashfree\n"
@@ -208,7 +208,7 @@ async def send_hit_log(context: ContextTypes.DEFAULT_TYPE, card_raw: str,
         f"🌐 Country: {country}\n\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
         f"📬 User: {user_name} (`{user_id}`)\n"
-        f"🤖 Bot: @{BOT_USERNAME or 'Ccrio'}"
+        f"🤖 Made by Riyadh (https://t.me/+s2ZgK-N5I6o5ZDg1)"
     )
     try:
         await context.bot.send_message(chat_id=LOG_CHANNEL, text=text, parse_mode="Markdown")
