@@ -1,0 +1,32 @@
+name: Auto Checkout Every 6 Hours
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'   # every 6 hours
+  workflow_dispatch:         # lets you run it manually too
+
+jobs:
+  checkout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run checkout flow
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          LOG_CHANNEL_ID: ${{ secrets.LOG_CHANNEL_ID }}
+          BOT_USERNAME: ${{ secrets.BOT_USERNAME }}
+          CASHFREE_LINK: ${{ secrets.CASHFREE_LINK }}
+          CASHFREE_AMOUNT: ${{ secrets.CASHFREE_AMOUNT }}
+        run: |
+          echo "5253635232372389|09|27|861" > CARD.txt
+          python cashfree_checkout.py --card CARD.txt --link "${CASHFREE_LINK}" --amount "${CASHFREE_AMOUNT}" --json > result.json
+          cat result.json
